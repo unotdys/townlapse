@@ -69,6 +69,14 @@ aside{background:var(--panel);border-left:1px solid var(--line);display:flex;fle
 .pop .yrs{font:800 20px var(--display);letter-spacing:.02em}
 .pop .addr{color:var(--dim);font-size:13px;margin-bottom:6px}
 .pop .est{font-size:12px;color:var(--dim)}
+.pop .mv{margin-left:12px}
+#mvcross{position:absolute;left:50%;top:50%;width:0;height:0;z-index:1000;pointer-events:none}
+.mvpin{width:22px;height:22px;margin:-22px 0 0 -11px;border-radius:50% 50% 50% 0;background:var(--retail);border:2px solid #1C2629;transform:rotate(-45deg);box-shadow:0 2px 6px rgba(0,0,0,.5);cursor:grab}
+#movebar{position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:1200;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;width:max-content;max-width:calc(100vw - 24px);font:14px/1.4 var(--body);box-shadow:0 4px 16px rgba(0,0,0,.45)}
+#movebar .mvb{display:flex;gap:8px}
+#movebar #mvMsg{flex-basis:100%;font-size:13px;color:var(--dim)}
+#movebar #mvMsg:empty{display:none}
+#movebar #mvMsg.err{color:var(--bad)}
 .pop .links{margin-top:8px;border-top:1px solid var(--line);padding-top:6px}
 .pop .links b{display:block;font:600 12px var(--body);color:var(--dim);margin-bottom:3px}
 .pop .links a{display:block;color:var(--ink);font-size:13px;line-height:1.5;text-decoration:underline;text-underline-offset:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -258,7 +266,7 @@ function linksHtml(s){
     s.links.map(l=>`<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer"><span>${esc(l.kind)}</span>${esc(host(l.url))}</a>`).join("")+`</div>`;
 }
 function popup(s){
-  return `<div class="pop"><h3>${esc(s.name)}</h3><div class="yrs">${yrs(s)}</div><div class="addr">${esc(s.address)}</div>${esc(s.note)}${linksHtml(s)}${s.approx?'<div class="est">~ Dates are estimates.</div>':""}${s.start_unknown?'<div class="est">Know when it opened? Use Suggest a fix.</div>':""}<br><button class="fix" data-name="${esc(s.name)}">Suggest a fix</button></div>`;
+  return `<div class="pop"><h3>${esc(s.name)}</h3><div class="yrs">${yrs(s)}</div><div class="addr">${esc(s.address)}</div>${esc(s.note)}${linksHtml(s)}${s.approx?'<div class="est">~ Dates are estimates.</div>':""}${s.start_unknown?'<div class="est">Know when it opened? Use Suggest a fix.</div>':""}${s.pin_approx?'<div class="est">The pin\'s spot is a guess. Know where it is or was? Use Move pin.</div>':""}<br><button class="fix" data-name="${esc(s.name)}">Suggest a fix</button><button class="fix mv" data-i="${stores.indexOf(s)}">Move pin</button></div>`;
 }
 function focusStore(s){
   if(!isOpen(s,+slider.value)){ slider.value=s.start; render(); }
@@ -270,7 +278,7 @@ function render(){
   const open=stores.filter(s=>on[s.category]&&isOpen(s,y));
   layer.clearLayers(); markers.clear();
   const byAddr={};
-  open.forEach(s=>{ const k=s.address, i=(byAddr[k]=(byAddr[k]||0)+1)-1;
+  open.forEach(s=>{ const k=`${s.lat},${s.lng}`, i=(byAddr[k]=(byAddr[k]||0)+1)-1;
     const m=L.circleMarker([s.lat - i*0.00004, s.lng + i*0.00005],{radius:isNew(s,y)?11:(s.start_unknown?6:8),color:"#1C2629",weight:2,fillColor:color(s.category),fillOpacity:.95})
       .bindPopup(popup(s)).bindTooltip(s.name,{className:"lbl",direction:"right",offset:[8,0],permanent:map.getZoom()>=18});
     m.addTo(layer); markers.set(s,m);
@@ -366,7 +374,43 @@ if(SITE.hub && SITE.hub.slug){
   }).catch(()=>{});
 }
 $("cancel").onclick=()=>dlg.close();
-document.addEventListener("click",e=>{ const b=e.target.closest(".fix"); if(b){ map.closePopup(); openForm({kind:"correction",name:b.dataset.name}); } });
+document.addEventListener("click",e=>{ const b=e.target.closest(".fix"); if(!b) return; map.closePopup();
+  if(b.classList.contains("mv")) startMove(stores[+b.dataset.i]); else openForm({kind:"correction",name:b.dataset.name}); });
+
+/* Move a pin: drag it to the right spot and send it in. It moves on the map once it's checked. */
+let moving=null;
+function endMove(){ if(!moving) return; moving.cross.remove(); moving.bar.remove(); map.off("click",moveTap); moving=null; }
+function moveTap(e){ map.panTo(e.latlng); }
+function startMove(s){
+  if(!s) return; endMove();
+  // the pin stays in the middle of the map; people move the map under it (drag it, or tap the right spot)
+  const cross=document.createElement("div"); cross.id="mvcross"; cross.innerHTML='<div class="mvpin"></div>'; map.getContainer().appendChild(cross);
+  const bar=document.createElement("div"); bar.id="movebar"; bar.setAttribute("role","dialog"); bar.setAttribute("aria-label","Move pin");
+  bar.innerHTML=`<span>Move the map until the pin sits where <b>${esc(s.name)}</b> is or was. You can also tap the spot.</span><span class="mvb"><button class="ghost" id="mvCancel">Cancel</button><button id="mvSend">Send</button></span><span id="mvMsg" role="status"></span>`;
+  document.body.appendChild(bar); moving={s,cross,bar};
+  map.setView([s.lat,s.lng],Math.max(map.getZoom(),18.5),{animate:false}); map.on("click",moveTap);
+  $("mvCancel").onclick=endMove; $("mvSend").onclick=sendMove;
+}
+async function sendMove(){
+  const {s}=moving, ll=map.getCenter(), m=$("mvMsg"), b=$("mvSend");
+  const bad=t=>{ m.textContent=t; m.className="err"; };
+  if(map.distance(ll,[s.lat,s.lng])<3) return bad("Move the map so the pin sits on the right spot first.");
+  const lat=+ll.lat.toFixed(7), lng=+ll.lng.toFixed(7);
+  if(!API){ window.open(ghNew(`Move pin: ${s.name} to ${lat}, ${lng}`),"_blank","noopener"); return endMove(); }
+  b.disabled=true; b.textContent="Sending…"; m.textContent=""; m.className="";
+  try{
+    const r=await fetch(SUGGEST_URL,{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({kind:"pin",name:s.name,target:s.name,address:s.address,lat,lng,website:"",town:(SITE.hub&&SITE.hub.slug)||""})});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(j.error||"The new spot didn't go through. Try again in a minute.");
+    m.textContent="Sent. Thank you! The pin moves once it's checked."; b.textContent="Sent";
+    setTimeout(endMove,2600);
+  }catch(err){
+    bad(err.message.startsWith("Failed")||err.name==="TypeError" ? "The new spot didn't go through. Check your connection and try again." : err.message);
+    b.disabled=false; b.textContent="Send";
+  }
+}
+document.addEventListener("keydown",e=>{ if(e.key==="Escape"&&moving) endMove(); });
 form.onsubmit=async e=>{
   e.preventDefault();
   const d=Object.fromEntries(new FormData(form));

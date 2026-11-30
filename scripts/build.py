@@ -2,7 +2,8 @@
 """Build the site into ./site from config.json + data/*.json.
 
   data/history.json             hand-researched places (anyone can edit by pull request)
-  data/suggestions_applied.json public suggestions accepted by the reviewer (additions + corrections)
+  data/suggestions_applied.json public suggestions accepted by the reviewer (additions + corrections;
+                                a correction's fields may carry lat/lng: a moved pin)
   data/osm_current.json         today's businesses from OpenStreetMap (scripts/fetch_osm.py)
   data/geocache.json            address -> [lat, lng] cache (Nominatim), committed so builds are fast
 
@@ -64,6 +65,7 @@ def place(p, source):
            "lat": ll[0], "lng": ll[1], "source": p.get("source", source)}
     if p.get("links"): rec["links"] = clean_links(p["links"])
     if not p.get("start"): rec["start_unknown"] = True
+    if p.get("pin_approx"): rec["pin_approx"] = True     # spot inside a center or block is a guess; people can move it
     return rec
 
 missing, out = [], []
@@ -112,6 +114,10 @@ if os.path.exists(D("data/osm_current.json")):
         added += 1
 
 # ---- accepted corrections (match by name, and address if given)
+def near_area(la, ln, m=0.0015):
+    """Inside the town's area, or within about 150 m of its edge: moved pins can't leave town."""
+    return inside(la, ln, poly) or (min(q[0] for q in poly) - m <= la <= max(q[0] for q in poly) + m and
+                                    min(q[1] for q in poly) - m <= ln <= max(q[1] for q in poly) + m)
 fixed = 0
 for c in sug.get("corrections", []):
     for x in [x for x in out if x["name"].lower() == c["target"].lower() and (not c.get("target_address") or x["address"] == c["target_address"])]:
@@ -120,6 +126,8 @@ for c in sug.get("corrections", []):
             if k in f: x[k] = f[k]
         if f.get("links"): x["links"] = clean_links([l["url"] if isinstance(l, dict) else l for l in x.get("links", [])] + f["links"])
         if f.get("start"): x.pop("start_unknown", None)
+        if isinstance(f.get("lat"), (int, float)) and isinstance(f.get("lng"), (int, float)) and near_area(f["lat"], f["lng"]):
+            x["lat"], x["lng"] = f["lat"], f["lng"]; x.pop("pin_approx", None)   # a moved pin, checked by the reviewer
         if f.get("address") and f["address"] != x["address"]:
             ll = geocode(f["address"])
             if ll: x["address"], x["lat"], x["lng"] = f["address"], ll[0], ll[1]

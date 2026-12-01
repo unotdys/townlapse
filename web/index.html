@@ -474,9 +474,14 @@ map.on("zoomend",()=>{ const close=map.getZoom()>=18; if(close===wasClose) retur
   markers.forEach((m,s)=>{ m.unbindTooltip(); m.bindTooltip(s.name,{className:"lbl",direction:"right",offset:[8,0],permanent:close}); }); });
 addEventListener("resize",hist);
 
+function openYear(){ // open on a year that shows the town, not an empty map: the first year with 10% of its busiest year's places (at least 5)
+  const n=[]; for(let y=START;y<=NOW;y++) n.push(stores.filter(s=>isOpen(s,y)).length);
+  const peak=Math.max(0,...n); if(!peak) return START;
+  const i=n.findIndex(c=>c>=Math.max(Math.min(5,peak),Math.ceil(peak*.1))); return i<0?NOW:START+i;
+}
 const h=parseInt(location.hash.slice(1)); if(h>=START&&h<=NOW) slider.value=h;
 ticks(); chips();
-fetch("places.json",{cache:"no-cache"}).then(r=>r.json()).then(d=>{ stores=d; render(); })
+fetch("places.json",{cache:"no-cache"}).then(r=>r.json()).then(d=>{ stores=d; if(!(h>=START&&h<=NOW)) slider.value=openYear(); render(); })
   .catch(()=>{ $("list").innerHTML='<li class="empty">The store list didn’t load. Reload the page to try again.</li>'; });
 </script>
 </body>

@@ -139,7 +139,7 @@ os.makedirs(D("site"), exist_ok=True)
 json.dump(out, open(D("site/places.json"), "w"), indent=1, ensure_ascii=False)
 public_cfg = {k: v for k, v in cfg.items() if not k.startswith("_")}
 html = open(D("web/index.html")).read()
-html = html.replace("/*SITE_CONFIG*/{}", json.dumps(public_cfg, ensure_ascii=False))
+html = html.replace("/*SITE_CONFIG*/{}", json.dumps(public_cfg, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))   # safe inside <script>
 esc = lambda s: s.replace("&", "&amp;").replace("<", "&lt;").replace('"', "&quot;")
 html = html.replace("{{TITLE}}", esc(cfg["title"])).replace("{{DESCRIPTION}}", esc(cfg["description"])).replace("{{START}}", str(cfg["startYear"]))
 open(D("site/index.html"), "w").write(html)
